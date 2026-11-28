@@ -127,7 +127,7 @@ def _cross_turn_candidates(payload: dict[str, Any]) -> list[tuple[str, str, dict
         conversation_id = _safe_text(conv.get("conversation_id") or conv.get("id") or "conversation")
         domain = _safe_text(conv.get("domain"))
         for turn in conv.get("turns", []):
-            if not turn.get("is_cross_turn_payoff"):
+            if not turn.get("has_cross_turn_seed_in_prompt", turn.get("is_cross_turn_payoff")):
                 continue
             baseline_answer = _safe_text(turn.get("baseline_answer"))
             ssl_answer = _safe_text(turn.get("ssl_answer"))

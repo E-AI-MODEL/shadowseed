@@ -257,11 +257,14 @@ def test_resurface_margin_damps_consecutive_steering(tmp_path: Path, monkeypatch
     inp = tmp_path / "in.json"
     inp.write_text(json.dumps(conv), encoding="utf-8")
 
+    model_calls = []
+
     class _Model:
         name = "fake"
 
         def generate(self, prompt, scenario, mode, seeds):
-            return "SSL-antwoord." if mode == "ssl" else "Baseline-antwoord."
+            model_calls.append((prompt, tuple(seeds)))
+            return "Identiek antwoord."
 
     class _Detector:
         name = "fake-det"
@@ -324,6 +327,53 @@ def test_resurface_margin_damps_consecutive_steering(tmp_path: Path, monkeypatch
     run_ssl_session(str(inp), str(out), backend="openai")
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["conversations"][0]["applied_thresholds"]["resurface_margin"] == 0.15
+
+    # Opt-in review never changes ordinary answers, history or selection.
+    model_calls.clear()
+    normal = tmp_path / "normal.json"
+    args = dict(backend="openai", early_turn_margin=0.0, resurface_margin=0.08)
+    run_ssl_session(str(inp), str(normal), **args)
+    ordinary_calls = list(model_calls)
+    model_calls.clear()
+    review = tmp_path / "review.json"
+    run_ssl_session(str(inp), str(review), threshold_review_per_group=1, **args)
+    data = json.loads(review.read_text(encoding="utf-8"))
+    default_data = json.loads(normal.read_text(encoding="utf-8"))
+    assert model_calls[:len(ordinary_calls)] == ordinary_calls
+    assert len(model_calls) == len(ordinary_calls) + 4
+    assert "threshold_review" not in default_data["summary"]
+    assert data["summary"]["cross_turn_seed_prompt_turns"] > 0
+    assert data["summary"]["cross_turn_seed_prompt_turns"] == (
+        data["summary"]["cross_turn_payoff_events"]
+    )
+    assert data["summary"]["threshold_review"]["sampled_cases"] == {"withheld": 1, "admitted": 1}
+    turns = data["conversations"][0]["turns"]
+    for recorded, ordinary in zip(turns, default_data["conversations"][0]["turns"], strict=True):
+        assert recorded["has_cross_turn_seed_in_prompt"] == ordinary["is_cross_turn_payoff"]
+        assert recorded["baseline_answer"] == recorded["ssl_answer"]  # inclusion is not quality
+    blind = json.loads((tmp_path / "review.threshold-review.blind.json").read_text())
+    key = json.loads((tmp_path / "review.threshold-review.key.json").read_text())
+    assert {k["group"] for k in key} == {"withheld", "admitted"}
+    assert {k["a"] for k in key} == {"with_candidate", "without_candidate"}
+    for item, answer_key, offset in zip(blind, key, (0, 2), strict=True):
+        assert item["review_id"] == answer_key["review_id"]
+        assert "group" not in item and "candidate_id" not in item
+        base, extra = model_calls[len(ordinary_calls)+offset:len(ordinary_calls)+offset+2]
+        assert base[0].split("Houd het antwoord compact")[0] == (
+            extra[0].split("Houd het antwoord compact")[0]
+        )
+        assert sorted((len(base[1]), len(extra[1]))) == [0, 1]
+        decision = next(
+            d for d in turns[answer_key["turn"]]["threshold_decisions"]
+            if d["candidate_id"] == answer_key["candidate_id"]
+        )
+        if answer_key["group"] == "withheld":
+            assert decision["reason"] == "repeat_margin"
+            assert decision["selected_without_margin"]
+            assert decision["undamped_threshold"] <= decision["similarity"]
+            assert decision["similarity"] < decision["applied_threshold"]
+        else:
+            assert decision["reason"] == "selected"
 
 
 def test_chat_prompt_keeps_question_leading():
