@@ -551,6 +551,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Gebruiksdemping (round 031-les, TrTL op use-time): extra relevantiemarge voor een seed die net een antwoord stuurde, halverend per beurt sinds de laatste surfacing. Gebruik verbruikt trace; terugkomen vergt verse fit met de nieuwe vraag. Weight blijft Gate-exclusief. 0 = uit.",
     )
     ssl_session.add_argument(
+        "--threshold-review-per-group",
+        type=int,
+        default=0,
+        help="Maximaal aantal blinde paren per groep (tegengehouden en doorgelaten). 0 = uit.",
+    )
+    ssl_session.add_argument(
         "--dedup-threshold",
         type=float,
         default=None,

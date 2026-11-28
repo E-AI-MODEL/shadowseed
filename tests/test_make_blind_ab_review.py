@@ -108,3 +108,14 @@ def test_prefix_rejects_paths_and_hidden_relative_names(bad_prefix):
 
 def test_prefix_accepts_plain_filename_prefix():
     assert blind_ab._safe_prefix("round024_ssl_session") == "round024_ssl_session"
+
+
+def test_current_prompt_flag_takes_precedence_over_legacy_alias():
+    payload = _payload(2)
+    excluded, included = payload["conversations"][0]["turns"]
+    excluded["has_cross_turn_seed_in_prompt"] = False
+    included["has_cross_turn_seed_in_prompt"] = True
+    del included["is_cross_turn_payoff"]
+    review, _ = blind_ab.build_review_pack(payload, seed=45)
+    assert len(review) == 1
+    assert review[0]["question"] == "Q1?"

@@ -240,6 +240,7 @@ def _run_ssl_session(args: argparse.Namespace) -> str:
             early_turn_margin=getattr(args, "early_turn_margin", 0.10),
             early_turn_history=getattr(args, "early_turn_history", 5),
             resurface_margin=getattr(args, "resurface_margin", 0.15),
+            threshold_review_per_group=getattr(args, "threshold_review_per_group", 0),
             dedup_threshold=getattr(args, "dedup_threshold", None),
             min_occurrences=getattr(args, "min_occurrences", None),
             promotion_threshold=getattr(args, "promotion_threshold", None),

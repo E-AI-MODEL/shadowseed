@@ -38,6 +38,7 @@ import numpy as np
 from shadowseed.benchmark.embedding_backends import make_embedding_fn
 from shadowseed.benchmark.open_set_model_detector import make_detector_backend
 from shadowseed.benchmark.ssl45_model_benefit_suite import blind_order, make_backend, word_count
+from shadowseed.benchmark.threshold_review import ReviewCase, record_cases, write_review
 from shadowseed.manager import SSLManager, SeedStatus
 
 
@@ -111,6 +112,7 @@ def run_ssl_session(
     early_turn_margin: float = 0.10,
     early_turn_history: int = 5,
     resurface_margin: float = 0.15,
+    threshold_review_per_group: int = 0,
     max_seeds_per_turn: int = 5,
     dedup_threshold: float | None = None,
     min_occurrences: int | None = None,
@@ -119,6 +121,8 @@ def run_ssl_session(
     cluster_threshold: float | None = None,
     auto_calibrate: bool = False,
 ) -> Path:
+    if threshold_review_per_group < 0:
+        raise ValueError("threshold_review_per_group must be nonnegative")
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
     embed_fn, _dim = make_embedding_fn(embedding_backend, embedding_model)
     model = make_backend(backend=backend, model_id=model_id, max_new_tokens=max_new_tokens)
@@ -175,6 +179,7 @@ def run_ssl_session(
     blind_items: list[dict[str, Any]] = []
     blind_key: list[dict[str, Any]] = []
     cross_turn_events = 0
+    pending_review: list[ReviewCase] = []
 
     for conv in data["conversations"]:
         manager, applied_thresholds, clusterer = _new_manager(conv)
@@ -241,6 +246,8 @@ def run_ssl_session(
                 eff_early_margin if t < eff_early_history else 0.0
             )
             eligible: list[tuple[float, str, str]] = []
+            undamped_eligible: list[tuple[float, str, str]] = []
+            decisions: dict[str, dict[str, Any]] = {}
             for sid, seed in manager.seeds.items():
                 if seed.status != SeedStatus.PROMOTED:
                     continue
@@ -260,11 +267,34 @@ def run_ssl_session(
                 last = last_surfaced.get(sid)
                 if eff_resurface_margin > 0 and last is not None:
                     seed_bar += eff_resurface_margin * (0.5 ** (t - last - 1))
+                candidate = (sim, sid, seed.text)
                 if sim >= seed_bar:
-                    eligible.append((sim, sid, seed.text))
+                    eligible.append(candidate)
+                if threshold_review_per_group:
+                    if sim >= turn_bar:
+                        undamped_eligible.append(candidate)
+                    reason = "base_fit" if sim < turn_bar else (
+                        "repeat_margin" if sim < seed_bar else "top_k"
+                    )
+                    decisions[sid] = {
+                        "candidate_id": sid, "similarity": sim, "undamped_threshold": turn_bar,
+                        "applied_threshold": seed_bar, "reason": reason,
+                    }
             selected = select_cross_turn_seeds(eligible, eff_surface_top_k)
             surfaced = [text for _sim, _sid, text in selected]
             surfaced_ids = [sid for _sim, sid, _text in selected]
+            if threshold_review_per_group:
+                undamped = select_cross_turn_seeds(undamped_eligible, eff_surface_top_k)
+                undamped_ids = {sid for _, sid, _ in undamped}
+                for sid, decision in decisions.items():
+                    decision["selected_without_margin"] = sid in undamped_ids
+                for sid in surfaced_ids:
+                    decisions[sid]["reason"] = "selected"
+                record_cases(
+                    pending_review, conversation_id=conv["id"], turn_index=t, turn=turn,
+                    history=history, selected=selected, undamped=undamped,
+                    decision_by_id=decisions,
+                )
             for sid in surfaced_ids:
                 last_surfaced[sid] = t
             if surfaced:
@@ -363,7 +393,10 @@ def run_ssl_session(
                     "answer_length_delta_words": word_count(ssl) - word_count(baseline),
                     "baseline_answer": baseline,
                     "ssl_answer": ssl,
-                    "is_cross_turn_payoff": bool(surfaced),
+                    "has_cross_turn_seed_in_prompt": bool(surfaced),
+                    "is_cross_turn_payoff": bool(surfaced),  # legacy alias, not quality
+                    **({"threshold_decisions": list(decisions.values())}
+                       if threshold_review_per_group else {}),
                 }
             )
 
@@ -423,7 +456,8 @@ def run_ssl_session(
         "detector": getattr(detector, "name", backend),
         "embedding_backend": embedding_backend,
         "conversation_count": len(conversations),
-        "cross_turn_payoff_events": cross_turn_events,
+        "cross_turn_seed_prompt_turns": cross_turn_events,
+        "cross_turn_payoff_events": cross_turn_events,  # legacy alias, not quality
         "dedup_threshold": dedup_threshold if dedup_threshold is not None else "default(0.85)",
         "min_occurrences": min_occurrences if min_occurrences is not None else "default(3)",
         "diagnostics": {
@@ -441,13 +475,18 @@ def run_ssl_session(
             "dedup, Validation Gate across turns, TTL decay, TrTL reactivation). "
             "Only a pipeline-PROMOTED seed born in an earlier turn may shape a later "
             "answer; baseline has the same history without shadow memory. "
-            "cross_turn_payoff_events = turns where such a seed surfaced. Blind A/B "
-            "pairs exist only for those turns. Signal, not proof."
+            "cross_turn_seed_prompt_turns counts prompt inclusion, not answer quality. "
+            "cross_turn_payoff_events is a legacy alias. Ordinary blind A/B pairs "
+            "include only turns with a seed in the prompt."
         ),
     }
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
+    if threshold_review_per_group:
+        summary["threshold_review"] = write_review(
+            out, pending_review, threshold_review_per_group, model, build_chat_prompt,
+        )
     out.write_text(
         json.dumps(
             {

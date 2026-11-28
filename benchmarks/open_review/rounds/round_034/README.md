@@ -65,3 +65,33 @@ promoveerden — de round-031-confound).
 Dit is een disciplinestap plus meetplan, geen resultaat. Tot de blinde
 hertest binnen is, blijft de round-031-lezing staan: late-beurt-herhaling
 is gelokaliseerd maar nog niet aantoonbaar gedicht.
+
+## Extra controle: welke nuttige punten houdt de drempel tegen?
+
+`cross_turn_seed_prompt_turns` telt beurten met een seed in de prompt.
+`has_cross_turn_seed_in_prompt` geeft dit per beurt aan. De oude
+`cross_turn_payoff_events` en `is_cross_turn_payoff` blijven als compatibele
+namen beschikbaar. Geen van deze velden meet de kwaliteit van het antwoord.
+
+Met `run-ssl-session --threshold-review-per-group 4` maakt de CLI apart
+maximaal vier blinde paren per groep. Standaard staat dit uit. Bij een echt
+model kost elk gekozen paar twee extra generaties. Gebruik synthetisch of
+voor dit doel goedgekeurd materiaal; de blinde set bevat de gesprekshistorie.
+
+- **Tegengehouden:** de seed zou zonder herhaalmarge door de relevantiedrempel
+  én de top-k komen, maar haalt de verhoogde drempel niet.
+- **Doorgelaten:** de hoogst gerangschikte doorgelaten seed is de vergelijking.
+- **Zelfde voorgeschiedenis:** beide antwoorden krijgen hetzelfde model,
+  hetzelfde uitvoerbudget, en dezelfde vraag, historie en overige seeds.
+  Alleen de gekozen seed verschilt. De extra antwoorden gaan niet terug de
+  gespreksgeschiedenis in. Dit meet het directe effect van één seed, niet het
+  effect van een andere drempel op het volledige gesprek.
+
+De steekproef gebruikt vaste hashes van de gevallen, niet de antwoorden.
+Gebruik EDU en POLICY t05/t06 als bekende regressiegevallen en een aparte
+set verse gesprekken voor een effectschatting. Deel alleen
+`*.threshold-review.blind.json` met beoordelaars. Bewaar
+`*.threshold-review.key.json` en het gewone sessie-JSON apart tot de
+beoordelingen vastliggen. Beoordeel nuttige toevoeging en hinder afzonderlijk.
+Rapporteer ook hoeveel gevallen per groep in aanmerking kwamen, hoeveel
+er zijn beoordeeld en welke gevallen onzeker of gelijk waren.
